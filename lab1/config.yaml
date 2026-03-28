@@ -1,0 +1,15 @@
+# experiment_settings
+model_name: "Augmentation"
+device: "cuda"
+epochs: 10
+batch_size: 64
+learning_rate: 0.001
+model_type: "simple"
+use_amp: true
+
+# paths
+log_dir: "runs/augmentation"
+data_dir: "./data"
+
+num_workers: 4
+pin_memory: true
