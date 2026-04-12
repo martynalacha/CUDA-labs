@@ -1,15 +1,17 @@
 # experiment_settings
-model_name: "Augmentation"
+model_name: "SimpleCNN_Baseline"
 device: "cuda"
 epochs: 10
 batch_size: 64
+optimizer: "Adam"
 learning_rate: 0.001
 model_type: "simple"
-use_amp: true
+use_amp: false
+seed: 42
 
 # paths
-log_dir: "runs/augmentation"
+log_dir: "runs/"
 data_dir: "./data"
 
-num_workers: 4
-pin_memory: true
+num_workers: 0
+pin_memory: false

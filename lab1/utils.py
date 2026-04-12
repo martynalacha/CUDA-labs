@@ -1,25 +1,104 @@
-import torch
-import platform
-import yaml
+import torch, platform, yaml, os, logging, random, argparse
 import matplotlib.pyplot as plt
+import torch.nn as nn
+import torch.optim as optim
 import torchvision.utils as vutils
-import os
-import logging
-import random
 import numpy as np
+from model import SimpleCNN, DeepCNN, LargeKernelCNN, ModernCNN, GeluCNN, LeakyReluCNN
+from modelResNet import get_resnet18_strategies
+
+def str2bool(v):
+    """Helper function to convert string to boolean for CLI argumetns"""
+    if isinstance(v, bool):
+        return v
+    if v.lower() in ('yes', 'true', 't', 'y', '1'):
+        return True
+    if v.lower() in ('no', 'false', 'f', 'n', '0'):
+        return False
+    else:
+        raise argparse.ArgumentTypeError("Boolean value expected")
+    
+def save_config(config, log_dir):
+    """Saves the final cofiguration dictionary to a YAML file in the log directory."""
+    with open(os.path.join(log_dir, "config_resolved.yaml"), "w") as f:
+        yaml.dump(config, f)
 
 def set_seed(seed=42):
     """Sets seeds for reproducibility across python, numpy and pytorch."""
+    # Standard Python random library
     random.seed(seed)
+    # NumPy library for matrix operations
     np.random.seed(seed)
+    # PyTorch CPU operations
     torch.manual_seed(seed)
+    # PyTorch GPU operations current and all devices
     torch.cuda.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
-    # Enusure deterministic behaviour is CuDNN
+
+    # Force CuDNN to use deterministic algorithms (may slightly reduce speed)
     torch.backends.cudnn.deterministic = True
+    # Disable automatic search for the fastest convolution algorithms
     torch.backends.cudnn.benchmark = False
+    # Ensure hash-based operations are reproducible
     os.environ['PYTHONHASHSEED'] = str(seed)
     print(f"Random seed set to: {seed}")
+
+
+def init_components(config, device):
+    """Initializes the model, optimizer, and loss function."""
+
+    model_name = config.get('model_type', 'simple')
+
+    if model_name.startswith('resnet_'):
+        # Extract mode from string (e.g., 'resnet_frozen' -> 'frozen')
+        mode = model_name.replace('resnet_', '')
+        model = get_resnet18_strategies(mode=mode).to(device)
+    else:
+        # Custom CNN models
+        model_factory = {
+            "simple": SimpleCNN,
+            "deep": DeepCNN,
+            "large_kernel": LargeKernelCNN,
+            "modern": ModernCNN,
+            "gelu": GeluCNN,
+            "leaky_relu": LeakyReluCNN
+        }
+        model_class = model_factory.get(model_name, SimpleCNN)
+        model = model_class().to(device)
+        
+
+    
+    # Optimizer and Loss function setup
+   
+    param_count = sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+    # Optimizer Selection (Factory Pattern)
+    opt_name = config.get('optimizer', 'Adam').lower()
+    if opt_name == 'SGD':
+        optimizer = optim.SGD(model.parameters(), lr=config['learning_rate'], momentum=0.9)
+    else:
+        optimizer = optim.Adam(model.parameters(), lr=config['learning_rate'])
+
+
+    criterion = nn.CrossEntropyLoss()
+    return model, optimizer, criterion, param_count
+
+
+def save_hparams(writer, config, final_loss, final_acc, param_count):
+    """Logs hyperparameters and final metrics for comparison."""
+    hparams = {
+        "lr": config['learning_rate'],
+        "params": param_count,
+        "batch_size": config['batch_size'],
+        "optimizer": config['optimizer'],
+        "epochs": config['epochs']
+    }
+    metrics = {
+        "hparam/test_loss": final_loss,
+        "hparam/test_accuracy": final_acc
+    }
+    writer.add_hparams(hparams, metrics, run_name=".")
+
 
 def setup_logging(log_dir):
     """Sets up a logger that saves to a file and prints to console."""
@@ -68,14 +147,14 @@ def inspect_dataset(dataset):
     print("Tensor max:", img_tensor.max().item())
     print("--------------------------\n")
 
-def print_dataloader_info(train_loader, test_loader):
-    print("\n--- DataLoader Info ---")
-    print(f"Train dataset size: {len(train_loader.dataset)}")
-    print(f"Test dataset size: {len(test_loader.dataset)}")
-    print(f"Batch size: {train_loader.batch_size}")
-    print(f"Number of train batches per epoch: {len(train_loader)}")
-    print(f"Number of test batches per epoch: {len(test_loader)}")
-    print("-----------------------\n")
+def print_dataloader_info(train_loader, test_loader, logger):
+    logger.info("\n--- DataLoader Info ---")
+    logger.info(f"Train dataset size: {len(train_loader.dataset)}")
+    logger.info(f"Test dataset size: {len(test_loader.dataset)}")
+    logger.info(f"Batch size: {train_loader.batch_size}")
+    logger.info(f"Number of train batches per epoch: {len(train_loader)}")
+    logger.info(f"Number of test batches per epoch: {len(test_loader)}")
+    logger.info("-----------------------\n")
 
 def visualize_sample(dataset):
     print("\n--- Visualizing Sample ---")

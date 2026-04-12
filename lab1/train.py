@@ -31,10 +31,11 @@ def train_one_epoch(model, loader, optimizer, criterion, device, scaler=None):
     avg_loss = running_loss / len(loader)
     return avg_loss
 
-def evaluate(model, test_loader, device):
+def evaluate(model, test_loader, device, criterion):
     model.eval()
     correct = 0
     total = 0
+    running_loss = 0.0
 
     # Disables gradient tracking to save memory and speed up computation
     with torch.no_grad(): 
@@ -42,15 +43,21 @@ def evaluate(model, test_loader, device):
             data, target = data.to(device), target.to(device)
             output = model(data)
             _, predicted = torch.max(output, 1)
+
+            # Calculate loss during evaluation too
+            loss = criterion(output, target)
+            running_loss += loss.item()
             
             total += target.size(0)
             correct += (predicted == target).sum().item()
 
     accuracy = 100 * correct / total
-    return accuracy
+    avg_loss = running_loss / len(test_loader)
+    return accuracy, avg_loss
 
 def run_training_loop(config, model, train_loader, test_loader, optimizer, criterion, device, writer, logger):
     best_acc = 0.0
+    best_test_loss = 0.0
     total_start = time.time()
 
     use_amp = config.get('use_amp', False)
@@ -66,7 +73,7 @@ def run_training_loop(config, model, train_loader, test_loader, optimizer, crite
         epoch_start = time.time()
 
         train_loss = train_one_epoch(model, train_loader, optimizer, criterion, device, scaler=scaler)
-        test_acc = evaluate(model, test_loader, device)
+        test_acc, test_loss = evaluate(model, test_loader, device, criterion)
         epoch_duration = time.time() - epoch_start
 
         for name, param in model.named_parameters():
@@ -81,6 +88,7 @@ def run_training_loop(config, model, train_loader, test_loader, optimizer, crite
         # Log to both TensorBoard and log file
         writer.add_scalar("Loss/train", train_loss, epoch)
         writer.add_scalar("Accuracy/test", test_acc, epoch)
+        writer.add_scalar("Loss/test", test_loss, epoch)
         writer.add_scalar("Perf/Epoch_Time", epoch_duration, epoch)
         writer.add_scalar("Perf/GPU_Memory_MB", peak_mem, epoch)
 
@@ -93,6 +101,7 @@ def run_training_loop(config, model, train_loader, test_loader, optimizer, crite
         # Save Checkpoint if accuracy improved
         if test_acc > best_acc:
             best_acc = test_acc
+            best_test_loss = test_loss
             checkpoint_path = os.path.join(config['log_dir'], "best_model.pth")
             torch.save({
                 'epoch': epoch,
@@ -106,4 +115,4 @@ def run_training_loop(config, model, train_loader, test_loader, optimizer, crite
     logger.info(f"Total training time: {total_duration:.2f}s")
     writer.add_scalar("Pref/Total_Time", total_duration)
 
-    return train_loss, best_acc
+    return best_test_loss, best_acc
